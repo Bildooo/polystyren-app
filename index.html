@@ -469,7 +469,7 @@ const USERS = {
   'Petr':    { password: '1973', role: 'admin' },
 };
 const SELLERS = ['Robert', 'Martin', 'TomášP'];
-const PRICE_PER_BAG = 600;
+const DEFAULT_PRICE_PER_BAG = 596;
 
 function getData() {
   const raw = localStorage.getItem('polyData');
@@ -482,6 +482,9 @@ function getData() {
   });
   d.pendingDeliveries = d.pendingDeliveries || [];
   d.sales = d.sales || [];
+  if (typeof d.pricePerBag !== 'number' || !isFinite(d.pricePerBag) || d.pricePerBag <= 0) {
+    d.pricePerBag = DEFAULT_PRICE_PER_BAG;
+  }
   return d;
 }
 function saveData(d) { localStorage.setItem('polyData', JSON.stringify(d)); }
@@ -752,7 +755,7 @@ function renderSell() {
   const name = currentUser.name;
   const d = getData();
   const myStock = d.stocks[name] || 0;
-  document.getElementById('sellStockInfo').textContent = `Na skladě: ${myStock} pytlů`;
+  document.getElementById('sellStockInfo').textContent = `Na skladě: ${myStock} pytlů | Cena: ${d.pricePerBag.toLocaleString('cs')} Kč/pytel`;
   document.getElementById('sellDate').valueAsDate = new Date();
 
   const mySales = d.sales.filter(s=>s.seller===name).slice().reverse();
@@ -782,10 +785,10 @@ function doSell() {
     showToast(`Nedostatečný sklad! Na skladě máte jen ${d.stocks[name]||0} pytlů.`, 'error');
     return;
   }
-  const revenue = qty * PRICE_PER_BAG;
+  const revenue = qty * d.pricePerBag;
   d.stocks[name] -= qty;
   d.cash[name] = (d.cash[name]||0) + revenue;
-  d.sales.push({ id: genId(), seller: name, qty, date, revenue, recordedAt: new Date().toISOString() });
+  d.sales.push({ id: genId(), seller: name, qty, unitPrice: d.pricePerBag, date, revenue, recordedAt: new Date().toISOString() });
   saveData(d);
   document.getElementById('sellQty').value = '';
   showToast(`✓ Prodej zaznamenán: ${qty} pytlů za ${revenue.toLocaleString('cs')} Kč`, 'success');
@@ -811,11 +814,12 @@ function renderCash() {
             <div class="seller-avatar ${`av-${seller.toLowerCase()}`}" style="width:32px;height:32px;font-size:.85rem;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;">${getInitials(seller)}</div>
             ${seller}
           </div>
+          ${role === 'admin' ? `<button class="btn btn-danger btn-sm" onclick="clearSellerCashbook('${seller}', 'cash')">🗑 Vymazat pokladní knihu</button>` : ''}
         </div>
         <div class="stats-grid">
           <div class="stat-box accent"><div class="label">Kasa</div><div class="value">${cash.toLocaleString('cs')}</div><div class="sub">Kč celkem</div></div>
           <div class="stat-box"><div class="label">Prodáno</div><div class="value">${totalQty}</div><div class="sub">pytlů celkem</div></div>
-          <div class="stat-box"><div class="label">Cena/pytel</div><div class="value">${PRICE_PER_BAG}</div><div class="sub">Kč</div></div>
+          <div class="stat-box"><div class="label">Cena/pytel</div><div class="value">${d.pricePerBag.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
         </div>
         <div class="divider"></div>
         <div style="font-weight:600;margin-bottom:12px;color:var(--blue-900);">📋 Přehled prodejů</div>
@@ -859,23 +863,39 @@ function renderAdmin() {
       <div class="stat-box accent"><div class="label">Celková kasa</div><div class="value">${totalCash.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
       <div class="stat-box"><div class="label">Celkový sklad</div><div class="value">${totalStock}</div><div class="sub">pytlů</div></div>
       <div class="stat-box"><div class="label">Celkové prodeje</div><div class="value">${totalSales}</div><div class="sub">pytlů</div></div>
+      <div class="stat-box"><div class="label">Cena za pytel</div><div class="value">${d.pricePerBag.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:20px;">
+      <div class="card-title">
+        <div class="card-title-left">💰 Nastavení ceny za pytel</div>
+        <span style="font-size:.85rem;color:var(--gray-500);font-weight:500;">Aktuální cena: ${d.pricePerBag.toLocaleString('cs')} Kč</span>
+      </div>
+      <div class="input-row" style="max-width:380px;margin-bottom:6px;">
+        <input id="adminBagPrice" type="number" min="1" step="any" value="${d.pricePerBag}" placeholder="Cena za pytel (Kč)" />
+        <button class="btn btn-primary btn-sm" style="width:auto;padding:10px 18px;" onclick="updateBagPrice()">Uložit cenu</button>
+      </div>
+      <div style="font-size:.8rem;color:var(--gray-500);">Změna ceny se projeví u všech nově zadaných prodejů.</div>
     </div>
 
     <div class="admin-grid" style="margin-top:24px;">
       <div class="card">
-        <div class="card-title">👤 Stav prodejců</div>
+        <div class="card-title">👤 Stav prodejců &amp; Pokladní knihy</div>
         ${SELLERS.map(s=>`
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--gray-200);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--gray-200);">
             <div style="display:flex;align-items:center;gap:10px;">
               <div class="seller-avatar av-${s.toLowerCase()}" style="width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:700;">${getInitials(s)}</div>
               <div>
                 <div style="font-weight:600;">${s}</div>
-                <div style="font-size:.78rem;color:var(--gray-500);">Prodejce</div>
+                <div style="font-size:.78rem;color:var(--gray-500);">sklad: ${d.stocks[s]||0} pytlů</div>
               </div>
             </div>
-            <div style="text-align:right;">
-              <div style="font-weight:700;color:var(--blue-700);">${(d.cash[s]||0).toLocaleString('cs')} Kč</div>
-              <div style="font-size:.78rem;color:var(--gray-500);">sklad: ${d.stocks[s]||0} pytlů</div>
+            <div style="display:flex;align-items:center;gap:12px;margin-left:auto;">
+              <div style="text-align:right;">
+                <div style="font-weight:700;color:var(--blue-700);">${(d.cash[s]||0).toLocaleString('cs')} Kč</div>
+                <div style="font-size:.78rem;color:var(--gray-500);">${d.sales.filter(x=>x.seller===s).length} záznamů</div>
+              </div>
+              <button class="btn btn-danger btn-sm" onclick="clearSellerCashbook('${s}', 'admin')">🗑 Vymazat knihu</button>
             </div>
           </div>`).join('')}
       </div>
@@ -922,6 +942,37 @@ function renderAdmin() {
       <button class="btn btn-danger" onclick="resetAll()">🗑 Smazat všechna data</button>
     </div>`;
   document.getElementById('adminContent').innerHTML = html;
+}
+
+function updateBagPrice() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const inp = document.getElementById('adminBagPrice');
+  const price = Number(inp.value);
+  if (!isFinite(price) || price <= 0) {
+    showToast('Zadejte platnou cenu za pytel (větší než 0 Kč).', 'error');
+    return;
+  }
+  const d = getData();
+  d.pricePerBag = Math.round(price * 100) / 100;
+  saveData(d);
+  showToast(`✓ Cena za pytel nastavena na ${d.pricePerBag.toLocaleString('cs')} Kč.`, 'success');
+  renderAdmin();
+}
+
+function clearSellerCashbook(seller, source) {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  if (!SELLERS.includes(seller)) return;
+  if (!confirm(`Opravdu chcete vymazat pokladní knihu prodejce ${seller}?\nTím se vynuluje jeho kasa a smažou se záznamy jeho prodejů (stav skladu zůstane zachován).`)) return;
+  const d = getData();
+  d.cash[seller] = 0;
+  d.sales = d.sales.filter(s => s.seller !== seller);
+  saveData(d);
+  showToast(`✓ Pokladní kniha prodejce ${seller} byla vymazána.`, 'warn');
+  if (source === 'cash') {
+    renderCash();
+  } else {
+    renderAdmin();
+  }
 }
 
 function resetAll() {
