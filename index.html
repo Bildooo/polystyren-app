@@ -229,14 +229,14 @@
       margin-bottom: 12px;
     }
     .input-row {
-      display: flex; gap: 8px; margin-bottom: 10px;
+      display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;
     }
-    .input-row input {
-      flex: 1; padding: 9px 12px; border: 1.5px solid var(--gray-200);
+    .input-row input, .input-row select {
+      flex: 1; min-width: 110px; padding: 9px 12px; border: 1.5px solid var(--gray-200);
       border-radius: var(--radius-sm); font-size: .9rem; outline: none;
-      transition: border-color .2s;
+      transition: border-color .2s; background: var(--white); color: var(--gray-700);
     }
-    .input-row input:focus { border-color: var(--blue-500); }
+    .input-row input:focus, .input-row select:focus { border-color: var(--blue-500); }
 
     /* ========== SELL SECTION ========== */
     .sell-form {
@@ -245,12 +245,25 @@
     }
     .sell-form .fg { display: flex; flex-direction: column; gap: 5px; }
     .sell-form label { font-size: .8rem; font-weight: 600; color: var(--gray-500); }
-    .sell-form input {
+    .sell-form input, .sell-form select {
       padding: 9px 12px; border: 1.5px solid var(--gray-200);
       border-radius: var(--radius-sm); font-size: .9rem; outline: none;
-      transition: border-color .2s;
+      transition: border-color .2s; background: var(--white); color: var(--gray-700);
     }
-    .sell-form input:focus { border-color: var(--blue-500); }
+    .sell-form input:focus, .sell-form select:focus { border-color: var(--blue-500); }
+    .big-warehouse-card {
+      background: linear-gradient(135deg, var(--white) 0%, var(--blue-50) 100%);
+      border: 1.5px solid var(--blue-300);
+      border-radius: var(--radius);
+      padding: 24px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+    .big-warehouse-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 20px; align-items: start;
+    }
+    .badge-red { background: #fee2e2; color: #991b1b; }
 
     /* ========== TABLE ========== */
     .table-wrap { overflow-x: auto; border-radius: var(--radius-sm); border: 1px solid var(--gray-200); }
@@ -395,13 +408,23 @@
       <div id="dashDeliveries"></div>
     </div>
 
-    <!-- === SKLAD (Tomáš – přidávání pytlů) === -->
+    <!-- === SKLAD (Tomáš – velký sklad a přidávání pytlů) === -->
     <div id="secWarehouse" class="section">
       <div class="section-title">
         <svg viewBox="0 0 24 24"><path d="M22 9V7h-2V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2h2v-2h-2v-2h2v-2h-2V9h2zm-4 10H4V5h14v14z"/></svg>
         Správa skladu
       </div>
+      <div id="mainWarehouseCard"></div>
       <div class="sellers-grid" id="warehouseCards"></div>
+    </div>
+
+    <!-- === PŘEVODY MEZI PRODEJCI === -->
+    <div id="secTransfers" class="section">
+      <div class="section-title">
+        <svg viewBox="0 0 24 24"><path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4zM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm13.5-9l1.96 2.5H17V9.5h2.5zm-1.5 9c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
+        Převody mezi prodejci
+      </div>
+      <div id="transfersContent"></div>
     </div>
 
     <!-- === PRODEJ === -->
@@ -480,8 +503,11 @@ function getData() {
     if (d.stocks[s] === undefined) d.stocks[s] = 0;
     if (d.cash[s] === undefined) d.cash[s] = 0;
   });
-  d.pendingDeliveries = d.pendingDeliveries || [];
-  d.sales = d.sales || [];
+  d.pendingDeliveries = Array.isArray(d.pendingDeliveries) ? d.pendingDeliveries : [];
+  d.sales = Array.isArray(d.sales) ? d.sales : [];
+  d.transfers = Array.isArray(d.transfers) ? d.transfers : [];
+  d.warehouseLog = Array.isArray(d.warehouseLog) ? d.warehouseLog : [];
+  d.mainWarehouse = typeof d.mainWarehouse === 'number' && isFinite(d.mainWarehouse) && d.mainWarehouse >= 0 ? d.mainWarehouse : 0;
   if (typeof d.pricePerBag !== 'number' || !isFinite(d.pricePerBag) || d.pricePerBag <= 0) {
     d.pricePerBag = DEFAULT_PRICE_PER_BAG;
   }
@@ -540,6 +566,7 @@ const NAV_CONFIG = {
   secDashboard: { label: 'Přehled', icon: '📊', roles: ['seller','warehouse','admin'] },
   secWarehouse: { label: 'Správa skladu', icon: '🏭', roles: ['warehouse','admin'] },
   secSell:      { label: 'Prodej', icon: '🛒', roles: ['seller'] },
+  secTransfers: { label: 'Převody', icon: '🚚', roles: ['seller','admin'] },
   secCash:      { label: 'Kasa', icon: '💰', roles: ['seller','admin'] },
   secAdmin:     { label: 'Admin panel', icon: '⚙️', roles: ['admin'] },
 };
@@ -571,6 +598,7 @@ function renderSection(id) {
   if (id === 'secDashboard')  renderDashboard();
   if (id === 'secWarehouse')  renderWarehouse();
   if (id === 'secSell')       renderSell();
+  if (id === 'secTransfers')  renderTransfers();
   if (id === 'secCash')       renderCash();
   if (id === 'secAdmin')      renderAdmin();
 }
@@ -585,24 +613,26 @@ function renderDashboard() {
   // ---- Stats ----
   let stats = '';
   if (role === 'admin') {
-    const totalStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+    const sellersStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+    const totalStock = d.mainWarehouse + sellersStock;
     const totalSales = d.sales.reduce((s,x)=>s+x.qty,0);
     const totalRev   = d.sales.reduce((s,x)=>s+x.revenue,0);
-    const pending    = d.pendingDeliveries.filter(x=>x.status==='pending').length;
+    const pending    = d.pendingDeliveries.filter(x=>x.status==='pending').length + d.transfers.filter(x=>x.status==='pending').length;
     stats = `
-      <div class="stat-box accent"><div class="label">Celkový sklad</div><div class="value">${totalStock}</div><div class="sub">pytlů na skladě</div></div>
-      <div class="stat-box"><div class="label">Celkové prodeje</div><div class="value">${totalSales}</div><div class="sub">pytlů prodáno</div></div>
-      <div class="stat-box"><div class="label">Celkové tržby</div><div class="value">${totalRev.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
-      <div class="stat-box"><div class="label">Čekající dodávky</div><div class="value">${pending}</div><div class="sub">k potvrzení</div></div>
+      <div class="stat-box accent"><div class="label">Velký sklad (Tomáš)</div><div class="value">${d.mainWarehouse}</div><div class="sub">${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³</div></div>
+      <div class="stat-box"><div class="label">Sklady prodejců</div><div class="value">${sellersStock}</div><div class="sub">celkem v systému: ${totalStock}</div></div>
+      <div class="stat-box"><div class="label">Celkové prodeje</div><div class="value">${totalSales}</div><div class="sub">pytlů (${totalRev.toLocaleString('cs')} Kč)</div></div>
+      <div class="stat-box"><div class="label">Čekající potvrzení</div><div class="value">${pending}</div><div class="sub">dodávky &amp; převody</div></div>
     `;
   } else if (role === 'warehouse') {
-    const totalStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+    const sellersStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
     const pending    = d.pendingDeliveries.filter(x=>x.status==='pending').length;
     const sellerBoxes = SELLERS.map(s => `
       <div class="stat-box"><div class="label">Sklad ${s}</div><div class="value">${d.stocks[s] || 0}</div><div class="sub">pytlů</div></div>
     `).join('');
     stats = `
-      <div class="stat-box accent"><div class="label">Sklad celkem</div><div class="value">${totalStock}</div><div class="sub">pytlů na skladě</div></div>
+      <div class="stat-box accent"><div class="label">Velký sklad (Tomáš)</div><div class="value">${d.mainWarehouse}</div><div class="sub">${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³</div></div>
+      <div class="stat-box"><div class="label">Sklady prodejců</div><div class="value">${sellersStock}</div><div class="sub">pytlů celkem</div></div>
       ${sellerBoxes}
       <div class="stat-box"><div class="label">Čekající potvrzení</div><div class="value">${pending}</div><div class="sub">dodávek</div></div>
     `;
@@ -612,12 +642,13 @@ function renderDashboard() {
     const myStock = d.stocks[name] || 0;
     const mySales = d.sales.filter(s=>s.seller===name);
     const myCash  = d.cash[name] || 0;
-    const myPending = d.pendingDeliveries.filter(x=>x.seller===name&&x.status==='pending').length;
+    const myPendingDeliv = d.pendingDeliveries.filter(x=>x.seller===name&&x.status==='pending').length;
+    const myPendingTrans = d.transfers.filter(x=>x.to===name&&x.status==='pending').length;
     stats = `
-      <div class="stat-box accent"><div class="label">Můj sklad</div><div class="value">${myStock}</div><div class="sub">pytlů k prodeji</div></div>
+      <div class="stat-box accent"><div class="label">Můj sklad</div><div class="value">${myStock}</div><div class="sub">${(myStock * 0.5).toLocaleString('cs')} m³ k prodeji</div></div>
       <div class="stat-box"><div class="label">Prodáno celkem</div><div class="value">${mySales.reduce((s,x)=>s+x.qty,0)}</div><div class="sub">pytlů</div></div>
       <div class="stat-box"><div class="label">Moje kasa</div><div class="value">${myCash.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
-      <div class="stat-box"><div class="label">K potvrzení</div><div class="value">${myPending}</div><div class="sub">dodávek čeká</div></div>
+      <div class="stat-box"><div class="label">K potvrzení</div><div class="value">${myPendingDeliv + myPendingTrans}</div><div class="sub">${myPendingDeliv} dod. / ${myPendingTrans} převodů</div></div>
     `;
   }
   document.getElementById('dashStats').innerHTML = stats;
@@ -627,16 +658,33 @@ function renderDashboard() {
   if (role === 'seller') {
     const pending = d.pendingDeliveries.filter(x=>x.seller===currentUser.name&&x.status==='pending');
     pending.forEach(p => {
+      const sourceText = p.source === 'mainWarehouse' ? 'ze svého velkého skladu' : 'přímo';
       notifs += `
         <div class="notify-item notify-warn">
           <div>🔔</div>
           <div>
-            <div class="notify-title">Čeká na potvrzení</div>
-            <div class="notify-desc">Tomáš přidal ${p.qty} pytl${pytle(p.qty)} na Váš sklad dne ${fmtDate(p.addedAt)}. Prosím potvrďte nebo zamítněte.</div>
+            <div class="notify-title">Dodávka od skladníka čeká na potvrzení</div>
+            <div class="notify-desc">Tomáš přidal ${sourceText} ${p.qty} pytl${pytle(p.qty)} na Váš sklad dne ${fmtDate(p.addedAt)}. Prosím potvrďte nebo zamítněte.</div>
           </div>
-          <div style="margin-left:auto;display:flex;gap:8px;">
+          <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-success btn-sm" onclick="confirmDelivery('${p.id}',true)">✓ Potvrdit</button>
             <button class="btn btn-danger  btn-sm" onclick="confirmDelivery('${p.id}',false)">✗ Zamítnout</button>
+          </div>
+        </div>`;
+    });
+
+    const incomingTransfers = d.transfers.filter(x=>x.to===currentUser.name&&x.status==='pending');
+    incomingTransfers.forEach(t => {
+      notifs += `
+        <div class="notify-item notify-info">
+          <div>🚚</div>
+          <div>
+            <div class="notify-title">Zásilka od prodejce ${t.from} čeká na potvrzení převzetí</div>
+            <div class="notify-desc">Prodejce ${t.from} Vám poslal ${t.qty} pytl${pytle(t.qty)} (${(t.qty * 0.5).toLocaleString('cs')} m³) dne ${fmtDate(t.createdAt)}${t.note ? ` — Poznámka: ${escHtml(t.note)}` : ''}.</div>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-success btn-sm" onclick="confirmTransfer('${t.id}',true,'dashboard')">✓ Potvrdit převzetí</button>
+            <button class="btn btn-danger  btn-sm" onclick="confirmTransfer('${t.id}',false,'dashboard')">✗ Zamítnout</button>
           </div>
         </div>`;
     });
@@ -648,11 +696,12 @@ function renderDashboard() {
   if (role === 'warehouse') {
     const recent = d.pendingDeliveries.slice(-5).reverse();
     if (recent.length > 0) {
-      delivHtml = `<div class="card"><div class="card-title">📦 Poslední dodávky</div><div class="table-wrap"><table>
-        <thead><tr><th>Prodejce</th><th>Počet pytlů</th><th>Stav</th><th>Datum</th></tr></thead><tbody>
+      delivHtml = `<div class="card"><div class="card-title">📦 Poslední dodávky prodejcům</div><div class="table-wrap"><table>
+        <thead><tr><th>Prodejce</th><th>Počet pytlů</th><th>Zdroj</th><th>Stav</th><th>Datum</th></tr></thead><tbody>
         ${recent.map(p=>`<tr>
           <td>${p.seller}</td><td>${p.qty}</td>
-          <td><span class="badge ${p.status==='pending'?'badge-orange':p.status==='confirmed'?'badge-green':'badge-blue'}">${statusLabel(p.status)}</span></td>
+          <td>${p.source === 'mainWarehouse' ? 'Velký sklad' : 'Přímý příjem'}</td>
+          <td><span class="badge ${statusBadgeClass(p.status)}">${statusLabel(p.status)}</span></td>
           <td>${fmtDate(p.addedAt)}</td>
         </tr>`).join('')}
         </tbody></table></div></div>`;
@@ -674,13 +723,69 @@ function renderDashboard() {
 }
 
 // ==========================================
-//  WAREHOUSE (Tomáš)
+//  WAREHOUSE (Tomáš – velký sklad & prodejci)
 // ==========================================
 function renderWarehouse() {
   const d = getData();
+  const isWarehouse = currentUser.role === 'warehouse';
+  const recentLogs = d.warehouseLog.slice(-6).reverse();
+
+  const mainHtml = `
+    <div class="big-warehouse-card fade-in">
+      <div class="seller-header" style="margin-bottom:16px;">
+        <div class="seller-avatar av-tomas">T</div>
+        <div>
+          <div class="seller-name">Velký sklad — Tomáš</div>
+          <div class="seller-role">Hlavní sklad drceného polystyrenu (0,5 m³ / pytel)</div>
+        </div>
+      </div>
+      <div class="big-warehouse-grid">
+        <div>
+          <div class="stock-display" style="margin-bottom:12px;">
+            <div class="stock-number">${d.mainWarehouse}</div>
+            <div class="stock-unit">pytlů na velkém skladě (${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³)</div>
+          </div>
+          ${isWarehouse ? `
+          <div class="input-row">
+            <input id="mainWarehouseQty" type="number" min="1" placeholder="Počet pytlů" />
+            <button class="btn btn-primary btn-sm" style="width:auto;" onclick="adjustMainWarehouse('add')">+ Naskladnit</button>
+            <button class="btn btn-outline btn-sm" onclick="adjustMainWarehouse('remove')">− Odebrat</button>
+          </div>` : ''}
+        </div>
+        ${isWarehouse ? `
+        <div style="background:var(--white);padding:16px;border-radius:var(--radius-sm);border:1px solid var(--gray-200);">
+          <div style="font-weight:700;color:var(--blue-900);margin-bottom:10px;">📤 Odeslat z velkého skladu prodejci</div>
+          <div class="input-row">
+            <select id="dispatchSeller">
+              ${SELLERS.map(s => `<option value="${s}">${s}</option>`).join('')}
+            </select>
+            <input id="dispatchQty" type="number" min="1" placeholder="Počet pytlů" />
+          </div>
+          <button class="btn btn-primary btn-sm" style="width:100%;" onclick="dispatchFromMainWarehouse()">Odeslat prodejci (vyžaduje potvrzení)</button>
+        </div>` : ''}
+      </div>
+      ${recentLogs.length > 0 ? `
+      <div style="margin-top:16px;">
+        <div style="font-size:.82rem;font-weight:700;color:var(--blue-900);margin-bottom:8px;">📋 Poslední pohyby na velkém skladě</div>
+        <div class="table-wrap" style="background:var(--white);">
+          <table>
+            <thead><tr><th>Akce</th><th>Počet pytlů</th><th>Detail</th><th>Datum</th></tr></thead>
+            <tbody>
+              ${recentLogs.map(l => `<tr>
+                <td><span class="badge ${l.delta > 0 ? 'badge-green' : 'badge-blue'}">${l.delta > 0 ? `+${l.delta}` : l.delta}</span></td>
+                <td>${Math.abs(l.delta)} ks</td>
+                <td>${escHtml(l.note)}</td>
+                <td>${fmtDate(l.at)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>` : ''}
+    </div>`;
+  document.getElementById('mainWarehouseCard').innerHTML = mainHtml;
+
   let html = '';
-  const sellers = currentUser.role === 'admin' ? SELLERS : SELLERS;
-  sellers.forEach(seller => {
+  SELLERS.forEach(seller => {
     const avClass = 'av-' + seller.toLowerCase();
     const pending = d.pendingDeliveries.filter(x=>x.seller===seller&&x.status==='pending');
     const pendingTotal = pending.reduce((s,x)=>s+x.qty,0);
@@ -698,10 +803,10 @@ function renderWarehouse() {
           <div class="stock-unit">pytlů na skladě (potvrzeno)</div>
         </div>
         ${pendingTotal > 0 ? `<div class="pending-badge">⏳ Čeká na potvrzení: ${pendingTotal} pytlů</div>` : ''}
-        ${currentUser.role === 'warehouse' ? `
+        ${isWarehouse ? `
         <div class="input-row">
-          <input id="addQty_${seller}" type="number" min="1" placeholder="Počet pytlů k přidání" />
-          <button class="btn btn-primary btn-sm" onclick="addToWarehouse('${seller}')">+ Přidat</button>
+          <input id="addQty_${seller}" type="number" min="1" placeholder="Přímý příjem (počet pytlů)" />
+          <button class="btn btn-primary btn-sm" style="width:auto;" onclick="addToWarehouse('${seller}')">+ Přidat</button>
         </div>` : ''}
         <div style="font-size:.82rem;color:var(--gray-500);margin-top:4px;">
           ${pending.length} dodávk${dodavky(pending.length)} čeká na potvrzení prodejcem
@@ -711,6 +816,62 @@ function renderWarehouse() {
   document.getElementById('warehouseCards').innerHTML = html;
 }
 
+function adjustMainWarehouse(mode) {
+  if (!currentUser || currentUser.role !== 'warehouse') return;
+  const inp = document.getElementById('mainWarehouseQty');
+  const qty = parseInt(inp.value);
+  if (!qty || qty < 1) { showToast('Zadejte platný počet pytlů.', 'error'); return; }
+  const d = getData();
+  if (mode === 'remove' && d.mainWarehouse < qty) {
+    showToast(`Na velkém skladě je jen ${d.mainWarehouse} pytlů.`, 'error');
+    return;
+  }
+  const delta = mode === 'add' ? qty : -qty;
+  d.mainWarehouse += delta;
+  d.warehouseLog.push({
+    id: genId(),
+    delta,
+    note: mode === 'add' ? 'Příjem na velký sklad (Tomáš)' : 'Odebrání z velkého skladu (Tomáš)',
+    at: new Date().toISOString()
+  });
+  saveData(d);
+  inp.value = '';
+  showToast(mode === 'add' ? `✓ Na velký sklad přidáno ${qty} pytlů.` : `✓ Z velkého skladu odebráno ${qty} pytlů.`, 'success');
+  renderWarehouse();
+}
+
+function dispatchFromMainWarehouse() {
+  if (!currentUser || currentUser.role !== 'warehouse') return;
+  const seller = document.getElementById('dispatchSeller').value;
+  const inp = document.getElementById('dispatchQty');
+  const qty = parseInt(inp.value);
+  if (!SELLERS.includes(seller)) return;
+  if (!qty || qty < 1) { showToast('Zadejte platný počet pytlů.', 'error'); return; }
+  const d = getData();
+  if (d.mainWarehouse < qty) {
+    showToast(`Nedostatek na velkém skladě! K dispozici je jen ${d.mainWarehouse} pytlů.`, 'error');
+    return;
+  }
+  d.mainWarehouse -= qty;
+  d.warehouseLog.push({
+    id: genId(),
+    delta: -qty,
+    note: `Odesláno z velkého skladu pro ${seller}`,
+    at: new Date().toISOString()
+  });
+  d.pendingDeliveries.push({
+    id: genId(), seller, qty,
+    source: 'mainWarehouse',
+    addedBy: currentUser.name,
+    addedAt: new Date().toISOString(),
+    status: 'pending'
+  });
+  saveData(d);
+  inp.value = '';
+  showToast(`📤 Odesláno ${qty} pytlů pro ${seller} z velkého skladu – čeká na potvrzení.`, 'success');
+  renderWarehouse();
+}
+
 function addToWarehouse(seller) {
   const inp = document.getElementById(`addQty_${seller}`);
   const qty = parseInt(inp.value);
@@ -718,6 +879,7 @@ function addToWarehouse(seller) {
   const d = getData();
   d.pendingDeliveries.push({
     id: genId(), seller, qty,
+    source: 'direct',
     addedBy: currentUser.name,
     addedAt: new Date().toISOString(),
     status: 'pending'
@@ -734,17 +896,209 @@ function addToWarehouse(seller) {
 function confirmDelivery(id, accept) {
   const d = getData();
   const delivery = d.pendingDeliveries.find(x=>x.id===id);
-  if (!delivery) return;
+  if (!delivery || delivery.status !== 'pending') return;
   if (accept) {
     delivery.status = 'confirmed';
     d.stocks[delivery.seller] = (d.stocks[delivery.seller] || 0) + delivery.qty;
     showToast(`✓ Potvrzeno: +${delivery.qty} pytlů přidáno na sklad.`, 'success');
   } else {
     delivery.status = 'rejected';
+    if (delivery.source === 'mainWarehouse') {
+      d.mainWarehouse += delivery.qty;
+      d.warehouseLog.push({
+        id: genId(),
+        delta: delivery.qty,
+        note: `Vráceno na velký sklad (zamítl ${delivery.seller})`,
+        at: new Date().toISOString()
+      });
+    }
     showToast(`✗ Dodávka ${delivery.qty} pytlů zamítnuta.`, 'warn');
   }
   saveData(d);
   renderDashboard();
+}
+
+// ==========================================
+//  TRANSFERS BETWEEN SELLERS
+// ==========================================
+function renderTransfers() {
+  const d = getData();
+  const role = currentUser.role;
+  const name = currentUser.name;
+  let html = '';
+
+  if (role === 'seller') {
+    const otherSellers = SELLERS.filter(s => s !== name);
+    const incomingPending = d.transfers.filter(t => t.to === name && t.status === 'pending');
+    const myTransfers = d.transfers.filter(t => t.from === name || t.to === name).slice().reverse();
+
+    incomingPending.forEach(t => {
+      html += `
+        <div class="notify-item notify-info">
+          <div>🚚</div>
+          <div>
+            <div class="notify-title">Příchozí zásilka od prodejce ${t.from}</div>
+            <div class="notify-desc">Počet: <strong>${t.qty} pytl${pytle(t.qty)}</strong> (${(t.qty * 0.5).toLocaleString('cs')} m³) • Dne ${fmtDate(t.createdAt)}${t.note ? ` • ${escHtml(t.note)}` : ''}</div>
+          </div>
+          <div style="margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-success btn-sm" onclick="confirmTransfer('${t.id}',true,'transfers')">✓ Potvrdit převzetí</button>
+            <button class="btn btn-danger btn-sm" onclick="confirmTransfer('${t.id}',false,'transfers')">✗ Zamítnout</button>
+          </div>
+        </div>`;
+    });
+
+    html += `
+      <div class="card">
+        <div class="card-title">
+          <div class="card-title-left">📤 Poslat polystyren jinému prodejci</div>
+          <div style="font-size:.85rem;color:var(--gray-500);font-weight:400;">Můj dostupný sklad: <strong>${d.stocks[name] || 0} pytlů</strong></div>
+        </div>
+        <div class="sell-form">
+          <div class="fg">
+            <label>Příjemce</label>
+            <select id="transferTo">
+              ${otherSellers.map(s => `<option value="${s}">${s}</option>`).join('')}
+            </select>
+          </div>
+          <div class="fg">
+            <label>Počet pytlů</label>
+            <input id="transferQty" type="number" min="1" placeholder="Počet" style="width:120px;" />
+          </div>
+          <div class="fg" style="flex:1;min-width:180px;">
+            <label>Poznámka (volitelné)</label>
+            <input id="transferNote" type="text" placeholder="Např. stavba Brno…" style="width:100%;" />
+          </div>
+          <button class="btn btn-primary" style="width:auto;" onclick="sendTransfer()">🚚 Odeslat zásilku</button>
+        </div>
+        <div style="font-size:.8rem;color:var(--gray-500);">Po odeslání se pytle odečtou z vašeho skladu a příjemce musí převzetí potvrdit. Pokud zásilku zamítne, pytle se vrátí zpět na váš sklad.</div>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <div class="card-title">📋 Historie mých převodů</div>
+        ${myTransfers.length === 0
+          ? '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné převody mezi prodejci.</p>'
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Směr</th><th>Pytlů</th><th>Poznámka</th><th>Stav</th><th>Datum</th><th>Akce</th></tr></thead>
+              <tbody>${myTransfers.map(t => {
+                const isIncoming = t.to === name;
+                const dirBadge = isIncoming
+                  ? `<span class="badge badge-green">Od: ${t.from}</span>`
+                  : `<span class="badge badge-blue">Pro: ${t.to}</span>`;
+                let actions = '-';
+                if (t.status === 'pending' && isIncoming) {
+                  actions = `<div style="display:flex;gap:6px;">
+                    <button class="btn btn-success btn-sm" onclick="confirmTransfer('${t.id}',true,'transfers')">✓ Potvrdit</button>
+                    <button class="btn btn-danger btn-sm" onclick="confirmTransfer('${t.id}',false,'transfers')">✗ Zamítnout</button>
+                  </div>`;
+                } else if (t.status === 'pending' && !isIncoming) {
+                  actions = `<button class="btn btn-outline btn-sm" onclick="cancelTransfer('${t.id}')">Zrušit</button>`;
+                }
+                return `<tr>
+                  <td>${dirBadge}</td>
+                  <td><strong>${t.qty} ks</strong></td>
+                  <td>${t.note ? escHtml(t.note) : '<span style="color:var(--gray-500);">—</span>'}</td>
+                  <td><span class="badge ${statusBadgeClass(t.status)}">${statusLabel(t.status)}</span></td>
+                  <td>${fmtDate(t.createdAt)}</td>
+                  <td>${actions}</td>
+                </tr>`;
+              }).join('')}</tbody>
+            </table></div>`}
+      </div>`;
+  } else {
+    const allTransfers = d.transfers.slice().reverse();
+    html = `
+      <div class="card">
+        <div class="card-title">🚚 Všechny převody mezi prodejci</div>
+        ${allTransfers.length === 0
+          ? '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné převody mezi prodejci.</p>'
+          : `<div class="table-wrap"><table>
+              <thead><tr><th>Od</th><th>Komu</th><th>Pytlů</th><th>Poznámka</th><th>Stav</th><th>Datum</th></tr></thead>
+              <tbody>${allTransfers.map(t => `<tr>
+                <td>${t.from}</td>
+                <td>${t.to}</td>
+                <td><strong>${t.qty} ks</strong></td>
+                <td>${t.note ? escHtml(t.note) : '—'}</td>
+                <td><span class="badge ${statusBadgeClass(t.status)}">${statusLabel(t.status)}</span></td>
+                <td>${fmtDate(t.createdAt)}</td>
+              </tr>`).join('')}</tbody>
+            </table></div>`}
+      </div>`;
+  }
+
+  document.getElementById('transfersContent').innerHTML = html;
+}
+
+function sendTransfer() {
+  if (!currentUser || currentUser.role !== 'seller') return;
+  const from = currentUser.name;
+  const to = document.getElementById('transferTo').value;
+  const qty = parseInt(document.getElementById('transferQty').value);
+  const note = (document.getElementById('transferNote').value || '').trim();
+  if (!SELLERS.includes(to) || to === from) {
+    showToast('Vyberte platného příjemce.', 'error');
+    return;
+  }
+  if (!qty || qty < 1) {
+    showToast('Zadejte platný počet pytlů.', 'error');
+    return;
+  }
+  const d = getData();
+  if ((d.stocks[from] || 0) < qty) {
+    showToast(`Nedostatečný sklad! Na skladě máte jen ${d.stocks[from] || 0} pytlů.`, 'error');
+    return;
+  }
+  d.stocks[from] -= qty;
+  d.transfers.push({
+    id: genId(),
+    from,
+    to,
+    qty,
+    note,
+    createdAt: new Date().toISOString(),
+    resolvedAt: null,
+    status: 'pending'
+  });
+  saveData(d);
+  document.getElementById('transferQty').value = '';
+  document.getElementById('transferNote').value = '';
+  showToast(`🚚 Odesláno ${qty} pytlů prodejci ${to} – čeká na potvrzení převzetí.`, 'success');
+  renderTransfers();
+}
+
+function confirmTransfer(id, accept, source) {
+  if (!currentUser || currentUser.role !== 'seller') return;
+  const d = getData();
+  const transfer = d.transfers.find(x => x.id === id);
+  if (!transfer || transfer.status !== 'pending' || transfer.to !== currentUser.name) return;
+  transfer.resolvedAt = new Date().toISOString();
+  if (accept) {
+    transfer.status = 'confirmed';
+    d.stocks[transfer.to] = (d.stocks[transfer.to] || 0) + transfer.qty;
+    showToast(`✓ Převzetí potvrzeno: +${transfer.qty} pytlů od ${transfer.from} přidáno na Váš sklad.`, 'success');
+  } else {
+    transfer.status = 'rejected';
+    d.stocks[transfer.from] = (d.stocks[transfer.from] || 0) + transfer.qty;
+    showToast(`✗ Zásilka ${transfer.qty} pytlů od ${transfer.from} zamítnuta – pytle vráceny odesílateli.`, 'warn');
+  }
+  saveData(d);
+  if (source === 'transfers') {
+    renderTransfers();
+  } else {
+    renderDashboard();
+  }
+}
+
+function cancelTransfer(id) {
+  if (!currentUser || currentUser.role !== 'seller') return;
+  const d = getData();
+  const transfer = d.transfers.find(x => x.id === id);
+  if (!transfer || transfer.status !== 'pending' || transfer.from !== currentUser.name) return;
+  transfer.status = 'cancelled';
+  transfer.resolvedAt = new Date().toISOString();
+  d.stocks[transfer.from] = (d.stocks[transfer.from] || 0) + transfer.qty;
+  saveData(d);
+  showToast(`Zásilka pro ${transfer.to} zrušena – ${transfer.qty} pytlů vráceno na váš sklad.`, 'warn');
+  renderTransfers();
 }
 
 // ==========================================
@@ -854,14 +1208,15 @@ function renderCash() {
 function renderAdmin() {
   const d = getData();
   const totalSales = d.sales.reduce((s,x)=>s+x.qty,0);
-  const totalRev   = d.sales.reduce((s,x)=>s+x.revenue,0);
-  const totalStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+  const sellersStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+  const totalStock = d.mainWarehouse + sellersStock;
   const totalCash  = SELLERS.reduce((sum, s) => sum + (d.cash[s] || 0), 0);
 
   let html = `
     <div class="stats-grid">
       <div class="stat-box accent"><div class="label">Celková kasa</div><div class="value">${totalCash.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
-      <div class="stat-box"><div class="label">Celkový sklad</div><div class="value">${totalStock}</div><div class="sub">pytlů</div></div>
+      <div class="stat-box"><div class="label">Velký sklad (Tomáš)</div><div class="value">${d.mainWarehouse}</div><div class="sub">${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³</div></div>
+      <div class="stat-box"><div class="label">Sklady prodejců</div><div class="value">${sellersStock}</div><div class="sub">celkem v systému: ${totalStock}</div></div>
       <div class="stat-box"><div class="label">Celkové prodeje</div><div class="value">${totalSales}</div><div class="sub">pytlů</div></div>
       <div class="stat-box"><div class="label">Cena za pytel</div><div class="value">${d.pricePerBag.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
     </div>
@@ -904,18 +1259,38 @@ function renderAdmin() {
         <div class="card-title">📦 Všechny dodávky</div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Prodejce</th><th>Pytlů</th><th>Stav</th><th>Datum</th></tr></thead>
+            <thead><tr><th>Prodejce</th><th>Pytlů</th><th>Zdroj</th><th>Stav</th><th>Datum</th></tr></thead>
             <tbody>
               ${d.pendingDeliveries.length===0
-                ? '<tr><td colspan="4" style="text-align:center;color:var(--gray-500);">Žádné dodávky.</td></tr>'
+                ? '<tr><td colspan="5" style="text-align:center;color:var(--gray-500);">Žádné dodávky.</td></tr>'
                 : d.pendingDeliveries.slice().reverse().map(p=>`<tr>
                     <td>${p.seller}</td><td>${p.qty}</td>
-                    <td><span class="badge ${p.status==='pending'?'badge-orange':p.status==='confirmed'?'badge-green':'badge-blue'}">${statusLabel(p.status)}</span></td>
+                    <td>${p.source === 'mainWarehouse' ? 'Velký sklad' : 'Přímý příjem'}</td>
+                    <td><span class="badge ${statusBadgeClass(p.status)}">${statusLabel(p.status)}</span></td>
                     <td>${fmtDate(p.addedAt)}</td>
                   </tr>`).join('')}
             </tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:20px;">
+      <div class="card-title">🚚 Převody mezi prodejci</div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Od</th><th>Komu</th><th>Pytlů</th><th>Poznámka</th><th>Stav</th><th>Datum</th></tr></thead>
+          <tbody>
+            ${d.transfers.length===0
+              ? '<tr><td colspan="6" style="text-align:center;color:var(--gray-500);">Žádné převody mezi prodejci.</td></tr>'
+              : d.transfers.slice().reverse().map(t=>`<tr>
+                  <td>${t.from}</td><td>${t.to}</td><td><strong>${t.qty}</strong></td>
+                  <td>${t.note ? escHtml(t.note) : '—'}</td>
+                  <td><span class="badge ${statusBadgeClass(t.status)}">${statusLabel(t.status)}</span></td>
+                  <td>${fmtDate(t.createdAt)}</td>
+                </tr>`).join('')}
+          </tbody>
+        </table>
       </div>
     </div>
 
@@ -991,7 +1366,13 @@ function fmtDate(iso) {
   return d.toLocaleDateString('cs-CZ', { day:'2-digit', month:'2-digit', year:'numeric' });
 }
 function statusLabel(s) {
-  return { pending:'Čeká', confirmed:'Potvrzeno', rejected:'Zamítnuto' }[s] || s;
+  return { pending:'Čeká', confirmed:'Potvrzeno', rejected:'Zamítnuto', cancelled:'Zrušeno' }[s] || s;
+}
+function statusBadgeClass(s) {
+  return { pending:'badge-orange', confirmed:'badge-green', rejected:'badge-red', cancelled:'badge-blue' }[s] || 'badge-blue';
+}
+function escHtml(str) {
+  return String(str).replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
 }
 function pytle(n) {
   if (n===1) return '';
