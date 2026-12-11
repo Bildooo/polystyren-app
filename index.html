@@ -251,6 +251,21 @@
       transition: border-color .2s; background: var(--white); color: var(--gray-700);
     }
     .sell-form input:focus, .sell-form select:focus { border-color: var(--blue-500); }
+    .sell-check {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 9px 14px; border: 1.5px solid var(--gray-200);
+      border-radius: var(--radius-sm); background: var(--offwhite);
+      cursor: pointer; font-size: .88rem; font-weight: 600; color: var(--blue-900);
+      user-select: none; transition: border-color .2s, background .2s;
+    }
+    .sell-check:hover { border-color: var(--blue-300); background: var(--blue-50); }
+    .sell-check input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue-500); cursor: pointer; }
+    .sell-preview {
+      background: var(--blue-50); border: 1px solid var(--blue-100);
+      border-radius: var(--radius-sm); padding: 12px 16px;
+      font-size: .88rem; color: var(--blue-900);
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    }
     .big-warehouse-card {
       background: linear-gradient(135deg, var(--white) 0%, var(--blue-50) 100%);
       border: 1.5px solid var(--blue-300);
@@ -441,14 +456,30 @@
         <div class="sell-form">
           <div class="fg">
             <label>Počet pytlů</label>
-            <input id="sellQty" type="number" min="1" placeholder="Počet" style="width:120px;" />
+            <input id="sellQty" type="number" min="1" placeholder="Počet" style="width:110px;" oninput="updateSellPreview()" />
           </div>
           <div class="fg">
             <label>Datum prodeje</label>
             <input id="sellDate" type="date" />
           </div>
-          <button class="btn btn-primary" onclick="doSell()">✓ Prodat</button>
+          <div class="fg">
+            <label>Doprava (Kč)</label>
+            <input id="sellShipping" type="number" min="0" step="any" placeholder="0" style="width:120px;" oninput="updateSellPreview()" />
+          </div>
+          <div class="fg">
+            <label>Doklad</label>
+            <label class="sell-check">
+              <input id="sellReceipt" type="checkbox" onchange="updateSellPreview()" />
+              <span>Potřebuje doklad (+<span id="sellReceiptPctLabel">21</span> %)</span>
+            </label>
+          </div>
+          <div class="fg" style="flex:1;min-width:200px;">
+            <label>Poznámka k prodeji</label>
+            <input id="sellNote" type="text" placeholder="Zákazník, adresa, poznámka…" style="width:100%;" />
+          </div>
+          <button class="btn btn-primary" style="width:auto;" onclick="doSell()">✓ Prodat</button>
         </div>
+        <div id="sellPreview" class="sell-preview"></div>
       </div>
       <div class="card" style="margin-top:20px;">
         <div class="card-title">📋 Historie prodejů</div>
@@ -493,6 +524,7 @@ const USERS = {
 };
 const SELLERS = ['Robert', 'Martin', 'TomášP'];
 const DEFAULT_PRICE_PER_BAG = 596;
+const DEFAULT_RECEIPT_PERCENT = 21;
 
 function getData() {
   const raw = localStorage.getItem('polyData');
@@ -510,6 +542,9 @@ function getData() {
   d.mainWarehouse = typeof d.mainWarehouse === 'number' && isFinite(d.mainWarehouse) && d.mainWarehouse >= 0 ? d.mainWarehouse : 0;
   if (typeof d.pricePerBag !== 'number' || !isFinite(d.pricePerBag) || d.pricePerBag <= 0) {
     d.pricePerBag = DEFAULT_PRICE_PER_BAG;
+  }
+  if (typeof d.receiptPercent !== 'number' || !isFinite(d.receiptPercent) || d.receiptPercent < 0) {
+    d.receiptPercent = DEFAULT_RECEIPT_PERCENT;
   }
   return d;
 }
@@ -710,13 +745,7 @@ function renderDashboard() {
   if (role === 'admin') {
     const recent = d.sales.slice(-5).reverse();
     delivHtml = `<div class="card"><div class="card-title">📋 Poslední prodeje</div>
-      ${recent.length===0 ? '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné prodeje.</p>' : `
-      <div class="table-wrap"><table>
-        <thead><tr><th>Prodejce</th><th>Pytlů</th><th>Tržba</th><th>Datum</th></tr></thead><tbody>
-        ${recent.map(s=>`<tr>
-          <td>${s.seller}</td><td>${s.qty}</td><td>${s.revenue.toLocaleString('cs')} Kč</td><td>${s.date}</td>
-        </tr>`).join('')}
-        </tbody></table></div>`}
+      ${recent.length===0 ? '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné prodeje.</p>' : renderSalesTable(recent, { showSeller: true, totalCount: d.sales.length })}
       </div>`;
   }
   document.getElementById('dashDeliveries').innerHTML = delivHtml;
@@ -1104,27 +1133,85 @@ function cancelTransfer(id) {
 // ==========================================
 //  SELL
 // ==========================================
+function calcSaleTotals(qty, pricePerBag, shipping, withReceipt, receiptPercent) {
+  const bagsTotal = qty * pricePerBag;
+  const ship = shipping > 0 ? Math.round(shipping * 100) / 100 : 0;
+  const baseTotal = bagsTotal + ship;
+  const surcharge = withReceipt ? Math.round((baseTotal * (receiptPercent / 100)) * 100) / 100 : 0;
+  const revenue = Math.round((baseTotal + surcharge) * 100) / 100;
+  return { bagsTotal, shipping: ship, receiptSurcharge: surcharge, revenue };
+}
+
+function updateSellPreview() {
+  const d = getData();
+  const qtyVal = parseInt(document.getElementById('sellQty').value);
+  const qty = qtyVal > 0 ? qtyVal : 0;
+  const shipVal = Number(document.getElementById('sellShipping').value);
+  const shipping = isFinite(shipVal) && shipVal > 0 ? shipVal : 0;
+  const withReceipt = !!document.getElementById('sellReceipt').checked;
+  const calc = calcSaleTotals(qty, d.pricePerBag, shipping, withReceipt, d.receiptPercent);
+
+  const parts = [`Pytle: ${qty} × ${d.pricePerBag.toLocaleString('cs')} Kč = <strong>${calc.bagsTotal.toLocaleString('cs')} Kč</strong>`];
+  if (calc.shipping > 0) parts.push(`Doprava: <strong>+${calc.shipping.toLocaleString('cs')} Kč</strong>`);
+  if (withReceipt) parts.push(`Doklad (+${d.receiptPercent.toLocaleString('cs')} %): <strong>+${calc.receiptSurcharge.toLocaleString('cs')} Kč</strong>`);
+
+  document.getElementById('sellPreview').innerHTML = `
+    <div>${parts.join(' &nbsp;|&nbsp; ')}</div>
+    <div style="font-size:1rem;">Celkem do kasy: <strong>${calc.revenue.toLocaleString('cs')} Kč</strong></div>`;
+}
+
+function renderSalesTable(salesDesc, opts = {}) {
+  const { showSeller = false, showRecordedAt = false, totalCount = salesDesc.length } = opts;
+  if (salesDesc.length === 0) {
+    return '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné prodeje.</p>';
+  }
+  return `<div class="table-wrap"><table>
+    <thead><tr>
+      <th>#</th>
+      ${showSeller ? '<th>Prodejce</th>' : ''}
+      <th>Datum</th>
+      <th>Pytlů</th>
+      <th>Doprava</th>
+      <th>Doklad</th>
+      <th>Poznámka</th>
+      <th>Tržba</th>
+      ${showRecordedAt ? '<th>Zaznamenáno</th>' : ''}
+    </tr></thead>
+    <tbody>${salesDesc.map((s, i) => {
+      const ship = s.shipping || 0;
+      const surcharge = s.receiptSurcharge || 0;
+      const receiptHtml = s.withReceipt
+        ? `<span class="badge badge-orange">Ano (+${(s.receiptPercent || 0).toLocaleString('cs')} % / +${surcharge.toLocaleString('cs')} Kč)</span>`
+        : '<span style="color:var(--gray-500);">Ne</span>';
+      return `<tr>
+        <td>${totalCount - i}</td>
+        ${showSeller ? `<td>${s.seller}</td>` : ''}
+        <td>${s.date}</td>
+        <td><span class="badge badge-blue">${s.qty} ks</span></td>
+        <td>${ship > 0 ? `${ship.toLocaleString('cs')} Kč` : '—'}</td>
+        <td>${receiptHtml}</td>
+        <td>${s.note ? escHtml(s.note) : '<span style="color:var(--gray-500);">—</span>'}</td>
+        <td><strong>${s.revenue.toLocaleString('cs')} Kč</strong></td>
+        ${showRecordedAt ? `<td>${fmtDate(s.recordedAt)}</td>` : ''}
+      </tr>`;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+
 function renderSell() {
   if (currentUser.role !== 'seller') return;
   const name = currentUser.name;
   const d = getData();
   const myStock = d.stocks[name] || 0;
-  document.getElementById('sellStockInfo').textContent = `Na skladě: ${myStock} pytlů | Cena: ${d.pricePerBag.toLocaleString('cs')} Kč/pytel`;
+  document.getElementById('sellStockInfo').textContent = `Na skladě: ${myStock} pytlů | Cena: ${d.pricePerBag.toLocaleString('cs')} Kč/pytel | Doklad: +${d.receiptPercent.toLocaleString('cs')} %`;
+  document.getElementById('sellReceiptPctLabel').textContent = d.receiptPercent.toLocaleString('cs');
   document.getElementById('sellDate').valueAsDate = new Date();
+  updateSellPreview();
 
   const mySales = d.sales.filter(s=>s.seller===name).slice().reverse();
   const tbody = mySales.length === 0
     ? `<div class="empty-state"><svg viewBox="0 0 24 24"><path d="M20 2H4a2 2 0 0 0-2 2v18l4-4h14a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2z"/></svg><p>Zatím žádné prodeje.</p></div>`
-    : `<div class="table-wrap"><table>
-        <thead><tr><th>#</th><th>Datum prodeje</th><th>Počet pytlů</th><th>Tržba</th><th>Zaznamenáno</th></tr></thead>
-        <tbody>${mySales.map((s,i)=>`<tr>
-          <td>${mySales.length-i}</td>
-          <td>${s.date}</td>
-          <td><span class="badge badge-blue">${s.qty} ks</span></td>
-          <td><strong>${s.revenue.toLocaleString('cs')} Kč</strong></td>
-          <td>${fmtDate(s.recordedAt)}</td>
-        </tr>`).join('')}</tbody>
-      </table></div>`;
+    : renderSalesTable(mySales, { showRecordedAt: true });
   document.getElementById('sellHistory').innerHTML = tbody;
 }
 
@@ -1132,20 +1219,44 @@ function doSell() {
   const name = currentUser.name;
   const qty  = parseInt(document.getElementById('sellQty').value);
   const date = document.getElementById('sellDate').value;
+  const shipRaw = document.getElementById('sellShipping').value;
+  const shipVal = shipRaw === '' ? 0 : Number(shipRaw);
+  const withReceipt = !!document.getElementById('sellReceipt').checked;
+  const note = (document.getElementById('sellNote').value || '').trim();
+
   if (!qty || qty < 1) { showToast('Zadejte počet pytlů.', 'error'); return; }
   if (!date) { showToast('Zadejte datum prodeje.', 'error'); return; }
+  if (!isFinite(shipVal) || shipVal < 0) { showToast('Doprava nemůže být záporná.', 'error'); return; }
+
   const d = getData();
   if ((d.stocks[name]||0) < qty) {
     showToast(`Nedostatečný sklad! Na skladě máte jen ${d.stocks[name]||0} pytlů.`, 'error');
     return;
   }
-  const revenue = qty * d.pricePerBag;
+  const calc = calcSaleTotals(qty, d.pricePerBag, shipVal, withReceipt, d.receiptPercent);
   d.stocks[name] -= qty;
-  d.cash[name] = (d.cash[name]||0) + revenue;
-  d.sales.push({ id: genId(), seller: name, qty, unitPrice: d.pricePerBag, date, revenue, recordedAt: new Date().toISOString() });
+  d.cash[name] = Math.round(((d.cash[name]||0) + calc.revenue) * 100) / 100;
+  d.sales.push({
+    id: genId(),
+    seller: name,
+    qty,
+    unitPrice: d.pricePerBag,
+    bagsTotal: calc.bagsTotal,
+    shipping: calc.shipping,
+    withReceipt,
+    receiptPercent: withReceipt ? d.receiptPercent : 0,
+    receiptSurcharge: calc.receiptSurcharge,
+    note,
+    date,
+    revenue: calc.revenue,
+    recordedAt: new Date().toISOString()
+  });
   saveData(d);
   document.getElementById('sellQty').value = '';
-  showToast(`✓ Prodej zaznamenán: ${qty} pytlů za ${revenue.toLocaleString('cs')} Kč`, 'success');
+  document.getElementById('sellShipping').value = '';
+  document.getElementById('sellReceipt').checked = false;
+  document.getElementById('sellNote').value = '';
+  showToast(`✓ Prodej zaznamenán: ${qty} pytlů za ${calc.revenue.toLocaleString('cs')} Kč`, 'success');
   renderSell();
 }
 
@@ -1177,16 +1288,7 @@ function renderCash() {
         </div>
         <div class="divider"></div>
         <div style="font-weight:600;margin-bottom:12px;color:var(--blue-900);">📋 Přehled prodejů</div>
-        ${sales.length===0
-          ? '<p style="color:var(--gray-500);font-size:.9rem;">Zatím žádné prodeje.</p>'
-          : `<div class="table-wrap"><table>
-              <thead><tr><th>#</th><th>Datum</th><th>Pytlů</th><th>Tržba</th></tr></thead>
-              <tbody>${sales.map((s,i)=>`<tr>
-                <td>${sales.length-i}</td><td>${s.date}</td>
-                <td>${s.qty} ks</td>
-                <td><strong>${s.revenue.toLocaleString('cs')} Kč</strong></td>
-              </tr>`).join('')}</tbody>
-            </table></div>`}
+        ${renderSalesTable(sales)}
       </div>`;
   };
 
@@ -1218,19 +1320,33 @@ function renderAdmin() {
       <div class="stat-box"><div class="label">Velký sklad (Tomáš)</div><div class="value">${d.mainWarehouse}</div><div class="sub">${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³</div></div>
       <div class="stat-box"><div class="label">Sklady prodejců</div><div class="value">${sellersStock}</div><div class="sub">celkem v systému: ${totalStock}</div></div>
       <div class="stat-box"><div class="label">Celkové prodeje</div><div class="value">${totalSales}</div><div class="sub">pytlů</div></div>
-      <div class="stat-box"><div class="label">Cena za pytel</div><div class="value">${d.pricePerBag.toLocaleString('cs')}</div><div class="sub">Kč</div></div>
+      <div class="stat-box"><div class="label">Cena za pytel</div><div class="value">${d.pricePerBag.toLocaleString('cs')}</div><div class="sub">Kč (+${d.receiptPercent.toLocaleString('cs')} % doklad)</div></div>
     </div>
 
-    <div class="card" style="margin-bottom:20px;">
-      <div class="card-title">
-        <div class="card-title-left">💰 Nastavení ceny za pytel</div>
-        <span style="font-size:.85rem;color:var(--gray-500);font-weight:500;">Aktuální cena: ${d.pricePerBag.toLocaleString('cs')} Kč</span>
+    <div class="admin-grid" style="margin-bottom:20px;">
+      <div class="card">
+        <div class="card-title">
+          <div class="card-title-left">💰 Nastavení ceny za pytel</div>
+          <span style="font-size:.85rem;color:var(--gray-500);font-weight:500;">Aktuální: ${d.pricePerBag.toLocaleString('cs')} Kč</span>
+        </div>
+        <div class="input-row" style="margin-bottom:6px;">
+          <input id="adminBagPrice" type="number" min="1" step="any" value="${d.pricePerBag}" placeholder="Cena za pytel (Kč)" />
+          <button class="btn btn-primary btn-sm" style="width:auto;padding:10px 18px;" onclick="updateBagPrice()">Uložit cenu</button>
+        </div>
+        <div style="font-size:.8rem;color:var(--gray-500);">Změna ceny se projeví u všech nově zadaných prodejů.</div>
       </div>
-      <div class="input-row" style="max-width:380px;margin-bottom:6px;">
-        <input id="adminBagPrice" type="number" min="1" step="any" value="${d.pricePerBag}" placeholder="Cena za pytel (Kč)" />
-        <button class="btn btn-primary btn-sm" style="width:auto;padding:10px 18px;" onclick="updateBagPrice()">Uložit cenu</button>
+
+      <div class="card">
+        <div class="card-title">
+          <div class="card-title-left">🧾 Procenta navíc za doklad</div>
+          <span style="font-size:.85rem;color:var(--gray-500);font-weight:500;">Aktuální: +${d.receiptPercent.toLocaleString('cs')} %</span>
+        </div>
+        <div class="input-row" style="margin-bottom:6px;">
+          <input id="adminReceiptPercent" type="number" min="0" step="any" value="${d.receiptPercent}" placeholder="Procenta navíc (%)" />
+          <button class="btn btn-primary btn-sm" style="width:auto;padding:10px 18px;" onclick="updateReceiptPercent()">Uložit %</button>
+        </div>
+        <div style="font-size:.8rem;color:var(--gray-500);">Připočítá se k ceně pytlů a dopravy, pokud zákazník požaduje doklad.</div>
       </div>
-      <div style="font-size:.8rem;color:var(--gray-500);">Změna ceny se projeví u všech nově zadaných prodejů.</div>
     </div>
 
     <div class="admin-grid" style="margin-top:24px;">
@@ -1296,19 +1412,7 @@ function renderAdmin() {
 
     <div class="card" style="margin-top:20px;">
       <div class="card-title">📋 Všechny prodeje</div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>#</th><th>Prodejce</th><th>Pytlů</th><th>Tržba</th><th>Datum prodeje</th></tr></thead>
-          <tbody>
-            ${d.sales.length===0
-              ? '<tr><td colspan="5" style="text-align:center;color:var(--gray-500);">Žádné prodeje.</td></tr>'
-              : d.sales.slice().reverse().map((s,i)=>`<tr>
-                  <td>${d.sales.length-i}</td><td>${s.seller}</td><td>${s.qty}</td>
-                  <td><strong>${s.revenue.toLocaleString('cs')} Kč</strong></td><td>${s.date}</td>
-                </tr>`).join('')}
-          </tbody>
-        </table>
-      </div>
+      ${renderSalesTable(d.sales.slice().reverse(), { showSeller: true })}
     </div>
 
     <div class="card" style="margin-top:20px;border-color:#fecaca;">
@@ -1331,6 +1435,21 @@ function updateBagPrice() {
   d.pricePerBag = Math.round(price * 100) / 100;
   saveData(d);
   showToast(`✓ Cena za pytel nastavena na ${d.pricePerBag.toLocaleString('cs')} Kč.`, 'success');
+  renderAdmin();
+}
+
+function updateReceiptPercent() {
+  if (!currentUser || currentUser.role !== 'admin') return;
+  const inp = document.getElementById('adminReceiptPercent');
+  const pct = Number(inp.value);
+  if (inp.value === '' || !isFinite(pct) || pct < 0) {
+    showToast('Zadejte platnou sazbu v procentech (0 nebo více).', 'error');
+    return;
+  }
+  const d = getData();
+  d.receiptPercent = Math.round(pct * 100) / 100;
+  saveData(d);
+  showToast(`✓ Příplatek za doklad nastaven na +${d.receiptPercent.toLocaleString('cs')} %.`, 'success');
   renderAdmin();
 }
 
