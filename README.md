@@ -5,15 +5,17 @@ Webová aplikace pro evidenci skladových zásob a prodeje drceného polystyrenu
 ## 🚀 Živá aplikace (GitHub Pages)
 👉 **[https://bildooo.github.io/polystyren-app/](https://bildooo.github.io/polystyren-app/)**
 
-## 👥 Uživatelé a přihlašovací údaje
+## 👥 Uživatelé a přihlášení
 
-| Jméno | Heslo | Role | Oprávnění |
-| :--- | :--- | :--- | :--- |
-| **Robert** | `1111` | Prodejce | Potvrzování dodávek na sklad, odepisování prodeje, evidence tržeb |
-| **Martin** | `1234` | Prodejce | Potvrzování dodávek na sklad, odepisování prodeje, evidence tržeb |
-| **TomášP** | `1478` | Prodejce | Potvrzování dodávek na sklad, odepisování prodeje, evidence tržeb |
-| **Tomáš** | `9876` | Skladník | Správa vlastního velkého skladu, odesílání pytlů prodejcům z velkého skladu i přímé naskladňování |
-| **Petr** | `1973` | Administrátor | Globální přehled všech skladů (včetně velkého skladu), převodů, tržeb, dodávek a prodejů, úprava ceny za pytel, mazání pokladní knihy prodejců |
+Přihlášení používá jméno a PIN. PINy jsou ověřovány serverově a nejsou součástí klientského kódu.
+
+| Jméno | Role | Oprávnění |
+| :--- | :--- | :--- |
+| **Robert**, **Martin**, **TomášP** | Prodejce | Potvrzování dodávek, převody zásob, evidence prodejů a tržeb |
+| **Tomáš** | Skladník | Správa velkého skladu, odesílání pytlů prodejcům a přímé naskladňování |
+| **Petr** | Administrátor | Globální přehled, úprava ceny, správa pokladních knih a dat |
+
+Sdílená data jsou uložena v Supabase. Skladník Tomáš na přehledu vidí celkový počet pytlů v systému a součet všech pokladen, bez detailů jednotlivých pokladen. Při prvním přihlášení administrátora lze potvrdit import starších dat uložených v prohlížeči.
 
 ## 💰 Pravidla a fungování
 1. **Velký sklad (Tomáš)**: Skladník Tomáš má vlastní velký sklad, kam může pytle naskladňovat, odebírat je a odesílat z něj zásoby jednotlivým prodejcům (Robert, Martin, TomášP). Případně může přidat pytle prodejci i přímo.

@@ -379,14 +379,14 @@
       <h1>Evidence Polystyrenu</h1>
       <p>Systém správy skladu a prodeje</p>
     </div>
-    <div id="loginError" class="error-msg">❌ Nesprávné jméno nebo heslo.</div>
+    <div id="loginError" class="error-msg">❌ Nesprávné jméno nebo PIN.</div>
     <div class="form-group">
       <label>Uživatelské jméno</label>
       <input id="loginName" type="text" placeholder="Zadejte jméno…" autocomplete="username" />
     </div>
     <div class="form-group">
-      <label>Heslo</label>
-      <input id="loginPass" type="password" placeholder="Zadejte heslo…" autocomplete="current-password" />
+      <label>PIN</label>
+      <input id="loginPass" type="password" placeholder="Zadejte PIN…" autocomplete="current-password" inputmode="numeric" />
     </div>
     <button class="btn btn-primary" onclick="doLogin()">Přihlásit se</button>
   </div>
@@ -513,21 +513,25 @@
 <!-- =========== JAVASCRIPT =========== -->
 <script>
 // ==========================================
-//  DATA LAYER  –  localStorage persistence
+//  DATA LAYER  –  Supabase Edge Function + local working cache
 // ==========================================
-const USERS = {
-  'Robert':  { password: '1111', role: 'seller' },
-  'Martin':  { password: '1234', role: 'seller' },
-  'TomášP':  { password: '1478', role: 'seller' },
-  'Tomáš':   { password: '9876', role: 'warehouse' },
-  'Petr':    { password: '1973', role: 'admin' },
-};
 const SELLERS = ['Robert', 'Martin', 'TomášP'];
 const DEFAULT_PRICE_PER_BAG = 596;
+const SUPABASE_URL = 'https://uheeplszcqcrwijttwym.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_9W1bQfVL7tCm4qlyxjfjZQ_N5jrNAxh';
+const SUPABASE_FUNCTION_URL = `${SUPABASE_URL}/functions/v1/poly-api`;
+let dataCache = null;
+let stateVersion = null;
+let warehouseTotalCash = 0;
+let sessionToken = sessionStorage.getItem('polySession') || null;
+let pendingWrites = 0;
+let writeSequence = 0;
+let discardWritesThrough = 0;
+let saveQueue = Promise.resolve();
+let syncTimer = null;
 
-function getData() {
-  const raw = localStorage.getItem('polyData');
-  const d = raw ? JSON.parse(raw) : {};
+function normalizeData(d = {}) {
+  d = d && typeof d === 'object' ? d : {};
   d.stocks = d.stocks || {};
   d.cash = d.cash || {};
   SELLERS.forEach(s => {
@@ -539,55 +543,209 @@ function getData() {
   d.transfers = Array.isArray(d.transfers) ? d.transfers : [];
   d.warehouseLog = Array.isArray(d.warehouseLog) ? d.warehouseLog : [];
   d.mainWarehouse = typeof d.mainWarehouse === 'number' && isFinite(d.mainWarehouse) && d.mainWarehouse >= 0 ? d.mainWarehouse : 0;
-  if (typeof d.pricePerBag !== 'number' || !isFinite(d.pricePerBag) || d.pricePerBag <= 0) {
-    d.pricePerBag = DEFAULT_PRICE_PER_BAG;
-  }
+  if (typeof d.pricePerBag !== 'number' || !isFinite(d.pricePerBag) || d.pricePerBag <= 0) d.pricePerBag = DEFAULT_PRICE_PER_BAG;
   return d;
 }
-function saveData(d) { localStorage.setItem('polyData', JSON.stringify(d)); }
+
+function getData() {
+  if (dataCache) return dataCache;
+  const raw = localStorage.getItem('polyData');
+  return normalizeData(raw ? JSON.parse(raw) : {});
+}
+function saveData(d) {
+  dataCache = normalizeData(JSON.parse(JSON.stringify(d)));
+  localStorage.setItem('polyData', JSON.stringify(dataCache));
+  const writeId = ++writeSequence;
+  const snapshot = JSON.parse(JSON.stringify(dataCache));
+  pendingWrites++;
+  saveQueue = saveQueue.then(async () => {
+    if (writeId <= discardWritesThrough) {
+      pendingWrites = Math.max(0, pendingWrites - 1);
+      return;
+    }
+    try {
+      const result = await callBackend('save', { expectedVersion: stateVersion, data: snapshot }, true);
+      if (result.conflict) {
+        stateVersion = result.version;
+        warehouseTotalCash = Number(result.totalCash) || 0;
+        dataCache = normalizeData(result.payload);
+        localStorage.setItem('polyData', JSON.stringify(dataCache));
+        discardWritesThrough = writeSequence;
+        showToast('Data mezitím změnil jiný uživatel. Načetla se aktuální verze; opakujte svůj krok.', 'warn');
+        renderActiveSection();
+      } else {
+        stateVersion = result.version;
+        warehouseTotalCash = Number(result.totalCash) || 0;
+      }
+    } catch (error) {
+      discardWritesThrough = writeSequence;
+      try {
+        const latest = await callBackend('load');
+        stateVersion = latest.version;
+        warehouseTotalCash = Number(latest.totalCash) || 0;
+        dataCache = normalizeData(latest.payload);
+        localStorage.setItem('polyData', JSON.stringify(dataCache));
+      } catch (_) {
+        showToast('Změnu se nepodařilo uložit na server. Zkontrolujte připojení a přihlaste se znovu.', 'error');
+      }
+      showToast(error.message || 'Změna se nepodařila uložit.', 'error');
+      renderActiveSection();
+    } finally {
+      pendingWrites = Math.max(0, pendingWrites - 1);
+    }
+  });
+}
 function genId() { return Date.now().toString(36) + Math.random().toString(36).slice(2,6); }
 
 // ==========================================
 //  SESSION
 // ==========================================
 let currentUser = null;
+let loginBusy = false;
 function getInitials(name) { return name.slice(0,1).toUpperCase(); }
 function getRoleLabel(role) {
   return { seller:'Prodejce', warehouse:'Skladník', admin:'Administrátor' }[role] || role;
 }
 
-// ==========================================
-//  LOGIN / LOGOUT
-// ==========================================
-document.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
-
-function doLogin() {
-  const name = document.getElementById('loginName').value.trim();
-  const pass = document.getElementById('loginPass').value.trim();
-  const err  = document.getElementById('loginError');
-  const user = USERS[name];
-  if (!user || user.password !== pass) {
-    err.style.display = 'block';
-    document.getElementById('loginPass').value = '';
-    return;
+async function callBackend(action, payload = {}, allowConflict = false) {
+  const headers = { 'Content-Type': 'application/json', apikey: SUPABASE_PUBLISHABLE_KEY };
+  if (sessionToken) headers.Authorization = `Bearer ${sessionToken}`;
+  const response = await fetch(SUPABASE_FUNCTION_URL, {
+    method: 'POST', headers, body: JSON.stringify({ action, ...payload }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok && !(allowConflict && response.status === 409)) {
+    throw new Error(result.error || `Backend vrátil chybu (${response.status}).`);
   }
-  err.style.display = 'none';
-  currentUser = { name, ...user };
+  return result;
+}
+
+function renderActiveSection() {
+  const active = document.querySelector('.section.active');
+  if (currentUser && active) renderSection(active.id);
+}
+
+function applyServerState(state) {
+  stateVersion = Number(state.version);
+  warehouseTotalCash = Number(state.totalCash) || 0;
+  dataCache = normalizeData(state.payload);
+  localStorage.setItem('polyData', JSON.stringify(dataCache));
+}
+
+function legacyDataHasContent(data) {
+  return data.sales.length > 0 || data.transfers.length > 0 || data.pendingDeliveries.length > 0 ||
+    data.warehouseLog.length > 0 || data.mainWarehouse > 0 || data.pricePerBag !== DEFAULT_PRICE_PER_BAG ||
+    SELLERS.some(s => data.stocks[s] > 0 || data.cash[s] > 0);
+}
+
+function showLoggedIn(user) {
+  currentUser = { name: user.name, role: user.role };
   document.getElementById('loginPage').style.display = 'none';
   document.getElementById('app').style.display = 'flex';
   document.getElementById('app').style.flexDirection = 'column';
-  document.getElementById('headerName').textContent = name;
+  document.getElementById('headerName').textContent = user.name;
   document.getElementById('headerRole').textContent = getRoleLabel(user.role);
-  document.getElementById('headerAvatar').textContent = getInitials(name);
+  document.getElementById('headerAvatar').textContent = getInitials(user.name);
   buildNav();
   showSection('secDashboard');
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = setInterval(syncLatestState, 8000);
 }
-function doLogout() {
+
+async function syncLatestState() {
+  if (!sessionToken || pendingWrites > 0) return;
+  try {
+    const latest = await callBackend('load');
+    if (Number(latest.version) !== stateVersion) {
+      applyServerState(latest);
+      renderActiveSection();
+    }
+  } catch (error) {
+    if (error.message.includes('Relace vypršela')) doLogout(false);
+  }
+}
+
+// ==========================================
+//  LOGIN / LOGOUT
+// ==========================================
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && document.getElementById('loginPage').style.display !== 'none') doLogin();
+});
+
+async function doLogin() {
+  if (loginBusy) return;
+  const name = document.getElementById('loginName').value.trim();
+  const pin = document.getElementById('loginPass').value.trim();
+  const err  = document.getElementById('loginError');
+  const button = document.querySelector('#loginPage .btn-primary');
+  loginBusy = true;
+  button.disabled = true;
+  button.textContent = 'Přihlašuji…';
+  let rawLegacy = null;
+  try {
+    rawLegacy = localStorage.getItem('polyData');
+    const result = await callBackend('login', { name, pin });
+    sessionToken = result.token;
+    sessionStorage.setItem('polySession', sessionToken);
+    applyServerState(result);
+
+    if (result.user.role === 'admin' && !result.is_initialized) {
+      let legacy = null;
+      try { if (rawLegacy) legacy = normalizeData(JSON.parse(rawLegacy)); } catch (_) {}
+      let initialized = false;
+      if (legacy && legacyDataHasContent(legacy) && confirm('Na tomto zařízení jsou starší lokální data. Importovat je jako výchozí sdílená data pro všechny uživatele?')) {
+        const imported = await callBackend('import', { expectedVersion: stateVersion, data: legacy });
+        applyServerState(imported);
+        initialized = true;
+      } else {
+        if (rawLegacy) localStorage.setItem('polyData', rawLegacy);
+      }
+      if (!initialized) {
+        const prepared = await callBackend('initialize');
+        applyServerState(prepared);
+      }
+    }
+    err.style.display = 'none';
+    document.getElementById('loginPass').value = '';
+    showLoggedIn(result.user);
+  } catch (error) {
+    if (rawLegacy) localStorage.setItem('polyData', rawLegacy);
+    err.textContent = error.message || 'Přihlášení se nepodařilo.';
+    err.style.display = 'block';
+    document.getElementById('loginPass').value = '';
+    sessionToken = null;
+    sessionStorage.removeItem('polySession');
+  } finally {
+    loginBusy = false;
+    button.disabled = false;
+    button.textContent = 'Přihlásit se';
+  }
+}
+async function doLogout(sendRequest = true) {
+  if (syncTimer) clearInterval(syncTimer);
+  syncTimer = null;
+  if (sendRequest && sessionToken) callBackend('logout').catch(() => {});
   currentUser = null;
+  dataCache = null;
+  stateVersion = null;
+  sessionToken = null;
+  sessionStorage.removeItem('polySession');
   document.getElementById('loginPage').style.display = 'flex';
   document.getElementById('app').style.display = 'none';
   document.getElementById('loginName').value = '';
   document.getElementById('loginPass').value = '';
+}
+
+async function restoreSession() {
+  if (!sessionToken) return;
+  try {
+    const result = await callBackend('load');
+    applyServerState(result);
+    showLoggedIn(result.user);
+  } catch (_) {
+    sessionToken = null;
+    sessionStorage.removeItem('polySession');
+  }
 }
 
 // ==========================================
@@ -657,6 +815,7 @@ function renderDashboard() {
     `;
   } else if (role === 'warehouse') {
     const sellersStock = SELLERS.reduce((sum, s) => sum + (d.stocks[s] || 0), 0);
+    const totalStock = d.mainWarehouse + sellersStock;
     const pending    = d.pendingDeliveries.filter(x=>x.status==='pending').length;
     const sellerBoxes = SELLERS.map(s => `
       <div class="stat-box"><div class="label">Sklad ${s}</div><div class="value">${d.stocks[s] || 0}</div><div class="sub">pytlů</div></div>
@@ -664,6 +823,8 @@ function renderDashboard() {
     stats = `
       <div class="stat-box accent"><div class="label">Velký sklad (Tomáš)</div><div class="value">${d.mainWarehouse}</div><div class="sub">${(d.mainWarehouse * 0.5).toLocaleString('cs')} m³</div></div>
       <div class="stat-box"><div class="label">Sklady prodejců</div><div class="value">${sellersStock}</div><div class="sub">pytlů celkem</div></div>
+      <div class="stat-box"><div class="label">Celkový materiál</div><div class="value">${totalStock}</div><div class="sub">pytlů (${(totalStock * 0.5).toLocaleString('cs')} m³)</div></div>
+      <div class="stat-box accent"><div class="label">Celková kasa</div><div class="value">${warehouseTotalCash.toLocaleString('cs')}</div><div class="sub">Kč ze všech prodejců</div></div>
       ${sellerBoxes}
       <div class="stat-box"><div class="label">Čekající potvrzení</div><div class="value">${pending}</div><div class="sub">dodávek</div></div>
     `;
@@ -1435,11 +1596,16 @@ function clearSellerCashbook(seller, source) {
   }
 }
 
-function resetAll() {
+async function resetAll() {
   if (!confirm('Opravdu chcete smazat VŠECHNA data? Tato akce je nevratná!')) return;
-  localStorage.removeItem('polyData');
-  showToast('Všechna data byla smazána.', 'warn');
-  renderAdmin();
+  try {
+    const result = await callBackend('reset');
+    applyServerState(result);
+    showToast('Všechna sdílená data byla smazána.', 'warn');
+    renderAdmin();
+  } catch (error) {
+    showToast(error.message || 'Data se nepodařilo smazat.', 'error');
+  }
 }
 
 // ==========================================
@@ -1482,6 +1648,7 @@ function showToast(msg, type='info') {
   c.appendChild(t);
   setTimeout(() => { t.style.opacity='0'; t.style.transform='translateY(8px)'; t.style.transition='all .3s'; setTimeout(()=>t.remove(),300); }, 3500);
 }
+restoreSession();
 </script>
 </body>
 </html>
